@@ -201,6 +201,9 @@ class GoAI:
         return -edge_penalty
 
     def evaluate(self, board: GoBoard):
+        if self.is_cancelled():
+            return 0
+        
         score = 0
         
         score += self.material_score(board)

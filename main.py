@@ -120,15 +120,29 @@ class GoGameApp:
             messagebox.showwarning("数据库警告", f"数据库连接失败:\n{e}\n\n程序仍可运行，但无法保存/加载棋谱。")
 
     def _stop_ai_thread(self):
-        if self.ai is not None and self.is_ai_thinking:
-            self.log_info("正在取消AI思考...")
-            self.ai.cancel()
+        """
+        安全地停止AI线程。
+        包含多层防御：
+        1. 检查self.ai是否存在且有cancel方法
+        2. 尝试设置取消标志（让GoAI内部快速退出）
+        3. join等待线程结束（最多5秒超时）
+        4. 即使前面失败，版本号机制作为最后防线
+        """
+        if self.ai is not None and hasattr(self.ai, 'cancel') and self.is_ai_thinking:
+            try:
+                self.log_info("正在取消AI思考...")
+                self.ai.cancel()
+            except Exception as e:
+                self.log_info(f"取消AI时出错: {e}")
         
         if self.ai_thread is not None and self.ai_thread.is_alive():
             self.log_info("等待旧AI线程结束...")
-            self.ai_thread.join(timeout=5.0)
-            if self.ai_thread.is_alive():
-                self.log_info("警告：AI线程未及时结束")
+            try:
+                self.ai_thread.join(timeout=5.0)
+                if self.ai_thread.is_alive():
+                    self.log_info("警告：AI线程未及时结束，将依赖版本号机制保护")
+            except Exception as e:
+                self.log_info(f"等待AI线程时出错: {e}")
         
         self.ai_thread = None
         self.is_ai_thinking = False
