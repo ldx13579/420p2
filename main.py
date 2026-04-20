@@ -25,6 +25,8 @@ class GoGameApp:
         self.ai_color = WHITE
         self.is_ai_thinking = False
         self.is_game_over = False
+        self.ai_cancelled = False
+        self.ai_generation = 0
         
         self.create_menu()
         self.create_main_layout()
@@ -118,6 +120,8 @@ class GoGameApp:
             messagebox.showwarning("数据库警告", f"数据库连接失败:\n{e}\n\n程序仍可运行，但无法保存/加载棋谱。")
 
     def new_game(self, mode='pvp', ai_color=WHITE):
+        self.ai_cancelled = True
+        self.ai_generation += 1
         self.is_game_over = False
         self.is_ai_thinking = False
         
@@ -181,13 +185,19 @@ class GoGameApp:
         if self.board.current_player != self.ai_color:
             return
         
+        self.ai_generation += 1
+        current_generation = self.ai_generation
+        self.ai_cancelled = False
         self.is_ai_thinking = True
         self.log_info("AI正在思考...")
         
+        def check_cancelled():
+            return self.ai_cancelled or self.ai_generation != current_generation
+        
         def ai_thread():
             try:
-                move = self.ai.get_move(self.board)
-                self.root.after(0, lambda: self.finish_ai_move(move))
+                move = self.ai.get_move(self.board, check_cancelled)
+                self.root.after(0, lambda: self.finish_ai_move(move, current_generation))
             except Exception as e:
                 self.root.after(0, lambda: self.log_info(f"AI出错: {e}"))
                 self.root.after(0, lambda: self.set_ai_not_thinking())
@@ -195,8 +205,17 @@ class GoGameApp:
         thread = Thread(target=ai_thread, daemon=True)
         thread.start()
 
-    def finish_ai_move(self, move):
+    def finish_ai_move(self, move, generation):
+        if generation != self.ai_generation:
+            self.log_info("AI思考已被取消")
+            self.is_ai_thinking = False
+            return
+        
         if move is None:
+            if self.ai_cancelled:
+                self.log_info("AI思考已被取消")
+                self.is_ai_thinking = False
+                return
             self.log_info("AI选择Pass")
             self.board.pass_move()
         else:
@@ -354,13 +373,16 @@ class GoGameApp:
         )
         
         if filepath:
+            self.ai_cancelled = True
+            self.ai_generation += 1
+            
             result = SGFExporter.import_sgf(filepath)
             if result:
                 self.is_game_over = False
+                self.is_ai_thinking = False
                 self.board = result['board']
                 self.game_mode = 'pvp'
                 self.ai = None
-                self.is_ai_thinking = False
                 
                 self.board_canvas.board = self.board
                 if self.board.move_history:
@@ -455,13 +477,16 @@ class GoGameApp:
         self.root.wait_window(dialog)
         
         if selected_game[0] is not None:
+            self.ai_cancelled = True
+            self.ai_generation += 1
+            
             game_data = self.db_manager.load_game(int(selected_game[0]))
             if game_data:
                 self.is_game_over = False
+                self.is_ai_thinking = False
                 self.board = game_data['board']
                 self.game_mode = 'pvp'
                 self.ai = None
-                self.is_ai_thinking = False
                 
                 self.board_canvas.board = self.board
                 if self.board.move_history:

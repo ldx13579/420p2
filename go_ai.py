@@ -14,13 +14,13 @@ class GoAI:
             (15, 3), (15, 9), (15, 15)
         ]
 
-    def get_move(self, board: GoBoard):
+    def get_move(self, board: GoBoard, check_cancelled=None):
         move_count = len(board.move_history)
         
         if move_count < 5:
             return self.get_opening_move(board)
         
-        best_move = self.minimax_search(board)
+        best_move = self.minimax_search(board, check_cancelled)
         return best_move
 
     def get_opening_move(self, board: GoBoard):
@@ -33,7 +33,7 @@ class GoAI:
             return legal_moves[0]
         return None
 
-    def minimax_search(self, board: GoBoard):
+    def minimax_search(self, board: GoBoard, check_cancelled=None):
         best_score = float('-inf')
         best_move = None
         
@@ -43,6 +43,9 @@ class GoAI:
             return None
         
         for move in legal_moves[:30]:
+            if check_cancelled and check_cancelled():
+                return None
+            
             new_board = board.copy()
             new_board.make_move(move[0], move[1])
             
@@ -51,8 +54,12 @@ class GoAI:
                 self.depth - 1,
                 float('-inf'),
                 float('inf'),
-                False
+                False,
+                check_cancelled
             )
+            
+            if check_cancelled and check_cancelled():
+                return None
             
             if score > best_score:
                 best_score = score
@@ -60,7 +67,10 @@ class GoAI:
         
         return best_move
 
-    def minimax(self, board: GoBoard, depth: int, alpha: float, beta: float, maximizing: bool):
+    def minimax(self, board: GoBoard, depth: int, alpha: float, beta: float, maximizing: bool, check_cancelled=None):
+        if check_cancelled and check_cancelled():
+            return 0
+        
         if depth == 0:
             return self.evaluate(board)
         
@@ -72,10 +82,13 @@ class GoAI:
         if maximizing:
             max_eval = float('-inf')
             for move in legal_moves[:20]:
+                if check_cancelled and check_cancelled():
+                    return 0
+                
                 new_board = board.copy()
                 new_board.make_move(move[0], move[1])
                 
-                eval_score = self.minimax(new_board, depth - 1, alpha, beta, False)
+                eval_score = self.minimax(new_board, depth - 1, alpha, beta, False, check_cancelled)
                 max_eval = max(max_eval, eval_score)
                 
                 alpha = max(alpha, eval_score)
@@ -85,10 +98,13 @@ class GoAI:
         else:
             min_eval = float('inf')
             for move in legal_moves[:20]:
+                if check_cancelled and check_cancelled():
+                    return 0
+                
                 new_board = board.copy()
                 new_board.make_move(move[0], move[1])
                 
-                eval_score = self.minimax(new_board, depth - 1, alpha, beta, True)
+                eval_score = self.minimax(new_board, depth - 1, alpha, beta, True, check_cancelled)
                 min_eval = min(min_eval, eval_score)
                 
                 beta = min(beta, eval_score)
