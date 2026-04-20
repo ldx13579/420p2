@@ -25,6 +25,7 @@ class GoGameApp:
         self.ai_color = WHITE
         self.is_ai_thinking = False
         self.is_game_over = False
+        self.game_generation = 0
         
         self.create_menu()
         self.create_main_layout()
@@ -118,6 +119,8 @@ class GoGameApp:
             messagebox.showwarning("数据库警告", f"数据库连接失败:\n{e}\n\n程序仍可运行，但无法保存/加载棋谱。")
 
     def new_game(self, mode='pvp', ai_color=WHITE):
+        self.game_generation += 1
+        
         self.is_game_over = False
         self.is_ai_thinking = False
         
@@ -184,18 +187,24 @@ class GoGameApp:
         self.is_ai_thinking = True
         self.log_info("AI正在思考...")
         
+        current_generation = self.game_generation
+        
         def ai_thread():
             try:
                 move = self.ai.get_move(self.board)
-                self.root.after(0, lambda: self.finish_ai_move(move))
+                self.root.after(0, lambda: self.finish_ai_move(move, current_generation))
             except Exception as e:
-                self.root.after(0, lambda: self.log_info(f"AI出错: {e}"))
-                self.root.after(0, lambda: self.set_ai_not_thinking())
+                self.root.after(0, lambda: self._handle_ai_error(current_generation, str(e)))
         
         thread = Thread(target=ai_thread, daemon=True)
         thread.start()
 
-    def finish_ai_move(self, move):
+    def finish_ai_move(self, move, generation):
+        if generation != self.game_generation:
+            self.log_info("AI思考已过期，丢弃结果")
+            self.is_ai_thinking = False
+            return
+        
         if move is None:
             self.log_info("AI选择Pass")
             self.board.pass_move()
@@ -216,6 +225,11 @@ class GoGameApp:
         
         if self.board.is_game_over():
             self.game_over()
+
+    def _handle_ai_error(self, generation, error_msg):
+        if generation == self.game_generation:
+            self.log_info(f"AI出错: {error_msg}")
+            self.is_ai_thinking = False
 
     def set_ai_not_thinking(self):
         self.is_ai_thinking = False
@@ -343,11 +357,6 @@ class GoGameApp:
                 messagebox.showerror("错误", "SGF导出失败")
 
     def import_sgf(self):
-        if self.is_ai_thinking:
-            self.log_info("AI正在思考，请稍候...")
-            messagebox.showwarning("警告", "AI正在思考中，请等待AI完成后再导入棋谱。")
-            return
-        
         filepath = filedialog.askopenfilename(
             filetypes=[("SGF棋谱文件", "*.sgf"), ("所有文件", "*.*")],
             title="导入SGF棋谱"
@@ -356,6 +365,8 @@ class GoGameApp:
         if filepath:
             result = SGFExporter.import_sgf(filepath)
             if result:
+                self.game_generation += 1
+                
                 self.is_game_over = False
                 self.board = result['board']
                 self.game_mode = 'pvp'
@@ -394,11 +405,6 @@ class GoGameApp:
             messagebox.showerror("错误", "保存到数据库失败")
 
     def load_from_database(self):
-        if self.is_ai_thinking:
-            self.log_info("AI正在思考，请稍候...")
-            messagebox.showwarning("警告", "AI正在思考中，请等待AI完成后再加载棋谱。")
-            return
-        
         if self.db_manager is None:
             messagebox.showerror("错误", "数据库未连接")
             return
@@ -457,6 +463,8 @@ class GoGameApp:
         if selected_game[0] is not None:
             game_data = self.db_manager.load_game(int(selected_game[0]))
             if game_data:
+                self.game_generation += 1
+                
                 self.is_game_over = False
                 self.board = game_data['board']
                 self.game_mode = 'pvp'
