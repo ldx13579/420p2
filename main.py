@@ -24,6 +24,7 @@ class GoGameApp:
         self.game_mode = 'pvp'
         self.ai_color = WHITE
         self.is_ai_thinking = False
+        self.is_game_over = False
         
         self.create_menu()
         self.create_main_layout()
@@ -117,10 +118,12 @@ class GoGameApp:
             messagebox.showwarning("数据库警告", f"数据库连接失败:\n{e}\n\n程序仍可运行，但无法保存/加载棋谱。")
 
     def new_game(self, mode='pvp', ai_color=WHITE):
+        self.is_game_over = False
+        self.is_ai_thinking = False
+        
         self.board = GoBoard()
         self.game_mode = mode
         self.ai_color = ai_color
-        self.is_ai_thinking = False
         
         if mode == 'ai':
             self.ai = GoAI(color=ai_color)
@@ -140,15 +143,22 @@ class GoGameApp:
         self.board_canvas.refresh()
 
     def on_board_click(self, event):
+        if self.is_game_over:
+            self.log_info("游戏已结束，请开始新游戏")
+            return
+        
         if self.is_ai_thinking:
+            self.log_info("AI正在思考，请稍候...")
             return
         
         if self.game_mode == 'ai' and self.board.current_player == self.ai_color:
             self.log_info("当前是AI的回合，请等待...")
             return
         
-        row = event.x
-        col = event.y
+        if not hasattr(self.board_canvas, 'last_click_pos') or self.board_canvas.last_click_pos is None:
+            return
+        
+        row, col = self.board_canvas.last_click_pos
         
         if self.board.is_valid_move(row, col, self.board.current_player):
             self.board.make_move(row, col)
@@ -211,7 +221,12 @@ class GoGameApp:
         self.is_ai_thinking = False
 
     def pass_move(self):
+        if self.is_game_over:
+            self.log_info("游戏已结束，请开始新游戏")
+            return
+        
         if self.is_ai_thinking:
+            self.log_info("AI正在思考，请稍候...")
             return
         
         color_name = self.get_color_name(self.board.current_player)
@@ -228,21 +243,35 @@ class GoGameApp:
                 self.schedule_ai_move()
 
     def resign_game(self):
+        if self.is_game_over:
+            self.log_info("游戏已结束，请开始新游戏")
+            return
+        
         if self.is_ai_thinking:
+            self.log_info("AI正在思考，请稍候...")
             return
         
         color_name = self.get_color_name(self.board.current_player)
         if messagebox.askyesno("确认认输", f"{color_name}确认认输吗？"):
+            self.is_game_over = True
             winner = WHITE if self.board.current_player == BLACK else BLACK
             winner_name = self.get_color_name(winner)
             self.log_info(f"{color_name} 认输，{winner_name}获胜！")
             messagebox.showinfo("游戏结束", f"{color_name} 认输\n\n{winner_name}获胜！")
 
     def game_over(self):
+        self.is_game_over = True
         self.log_info("游戏结束！")
         
         scores = self.board.count_territory()
-        winner, margin = self.board.get_winner()
+        
+        if scores['black_total'] > scores['white_total']:
+            winner = BLACK
+            margin = scores['black_total'] - scores['white_total']
+        else:
+            winner = WHITE
+            margin = scores['white_total'] - scores['black_total']
+        
         winner_name = self.get_color_name(winner)
         
         result_msg = f"游戏结束！\n\n"
@@ -314,6 +343,11 @@ class GoGameApp:
                 messagebox.showerror("错误", "SGF导出失败")
 
     def import_sgf(self):
+        if self.is_ai_thinking:
+            self.log_info("AI正在思考，请稍候...")
+            messagebox.showwarning("警告", "AI正在思考中，请等待AI完成后再导入棋谱。")
+            return
+        
         filepath = filedialog.askopenfilename(
             filetypes=[("SGF棋谱文件", "*.sgf"), ("所有文件", "*.*")],
             title="导入SGF棋谱"
@@ -322,6 +356,7 @@ class GoGameApp:
         if filepath:
             result = SGFExporter.import_sgf(filepath)
             if result:
+                self.is_game_over = False
                 self.board = result['board']
                 self.game_mode = 'pvp'
                 self.ai = None
@@ -359,6 +394,11 @@ class GoGameApp:
             messagebox.showerror("错误", "保存到数据库失败")
 
     def load_from_database(self):
+        if self.is_ai_thinking:
+            self.log_info("AI正在思考，请稍候...")
+            messagebox.showwarning("警告", "AI正在思考中，请等待AI完成后再加载棋谱。")
+            return
+        
         if self.db_manager is None:
             messagebox.showerror("错误", "数据库未连接")
             return
@@ -417,6 +457,7 @@ class GoGameApp:
         if selected_game[0] is not None:
             game_data = self.db_manager.load_game(int(selected_game[0]))
             if game_data:
+                self.is_game_over = False
                 self.board = game_data['board']
                 self.game_mode = 'pvp'
                 self.ai = None

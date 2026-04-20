@@ -65,7 +65,8 @@ class BoardCanvas(tk.Canvas):
         pos = self.get_board_coords(event.x, event.y)
         if pos:
             row, col = pos
-            self.event_generate('<<BoardClick>>', x=row, y=col)
+            self.last_click_pos = (row, col)
+            self.event_generate('<<BoardClick>>')
 
     def draw_board(self):
         self.delete('all')
