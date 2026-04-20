@@ -1,5 +1,6 @@
 # 围棋AI模块 - Minimax算法
 import time
+import threading
 from config import BLACK, WHITE, EMPTY, BOARD_SIZE, AI_DEPTH
 from go_logic import GoBoard
 
@@ -13,8 +14,23 @@ class GoAI:
             (9, 3), (9, 9), (9, 15),
             (15, 3), (15, 9), (15, 15)
         ]
+        self._cancelled = False
+        self._lock = threading.Lock()
+
+    def cancel(self):
+        with self._lock:
+            self._cancelled = True
+
+    def is_cancelled(self):
+        with self._lock:
+            return self._cancelled
+
+    def reset(self):
+        with self._lock:
+            self._cancelled = False
 
     def get_move(self, board: GoBoard):
+        self.reset()
         move_count = len(board.move_history)
         
         if move_count < 5:
@@ -25,6 +41,8 @@ class GoAI:
 
     def get_opening_move(self, board: GoBoard):
         for move in self.opening_moves:
+            if self.is_cancelled():
+                return None
             if board.is_valid_move(move[0], move[1], self.color):
                 return move
         
@@ -34,6 +52,9 @@ class GoAI:
         return None
 
     def minimax_search(self, board: GoBoard):
+        if self.is_cancelled():
+            return None
+        
         best_score = float('-inf')
         best_move = None
         
@@ -43,6 +64,9 @@ class GoAI:
             return None
         
         for move in legal_moves[:30]:
+            if self.is_cancelled():
+                return None
+            
             new_board = board.copy()
             new_board.make_move(move[0], move[1])
             
@@ -61,6 +85,9 @@ class GoAI:
         return best_move
 
     def minimax(self, board: GoBoard, depth: int, alpha: float, beta: float, maximizing: bool):
+        if self.is_cancelled():
+            return 0
+        
         if depth == 0:
             return self.evaluate(board)
         
@@ -72,6 +99,9 @@ class GoAI:
         if maximizing:
             max_eval = float('-inf')
             for move in legal_moves[:20]:
+                if self.is_cancelled():
+                    return 0
+                
                 new_board = board.copy()
                 new_board.make_move(move[0], move[1])
                 
@@ -85,6 +115,9 @@ class GoAI:
         else:
             min_eval = float('inf')
             for move in legal_moves[:20]:
+                if self.is_cancelled():
+                    return 0
+                
                 new_board = board.copy()
                 new_board.make_move(move[0], move[1])
                 

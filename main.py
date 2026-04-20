@@ -26,6 +26,7 @@ class GoGameApp:
         self.is_ai_thinking = False
         self.is_game_over = False
         self.game_generation = 0
+        self.ai_thread = None
         
         self.create_menu()
         self.create_main_layout()
@@ -118,11 +119,26 @@ class GoGameApp:
             self.log_info(f"数据库初始化失败: {e}")
             messagebox.showwarning("数据库警告", f"数据库连接失败:\n{e}\n\n程序仍可运行，但无法保存/加载棋谱。")
 
+    def _stop_ai_thread(self):
+        if self.ai is not None and self.is_ai_thinking:
+            self.log_info("正在取消AI思考...")
+            self.ai.cancel()
+        
+        if self.ai_thread is not None and self.ai_thread.is_alive():
+            self.log_info("等待旧AI线程结束...")
+            self.ai_thread.join(timeout=5.0)
+            if self.ai_thread.is_alive():
+                self.log_info("警告：AI线程未及时结束")
+        
+        self.ai_thread = None
+        self.is_ai_thinking = False
+
     def new_game(self, mode='pvp', ai_color=WHITE):
+        self._stop_ai_thread()
+        
         self.game_generation += 1
         
         self.is_game_over = False
-        self.is_ai_thinking = False
         
         self.board = GoBoard()
         self.game_mode = mode
@@ -196,8 +212,8 @@ class GoGameApp:
             except Exception as e:
                 self.root.after(0, lambda: self._handle_ai_error(current_generation, str(e)))
         
-        thread = Thread(target=ai_thread, daemon=True)
-        thread.start()
+        self.ai_thread = Thread(target=ai_thread, daemon=True)
+        self.ai_thread.start()
 
     def finish_ai_move(self, move, generation):
         if generation != self.game_generation:
@@ -357,6 +373,8 @@ class GoGameApp:
                 messagebox.showerror("错误", "SGF导出失败")
 
     def import_sgf(self):
+        self._stop_ai_thread()
+        
         filepath = filedialog.askopenfilename(
             filetypes=[("SGF棋谱文件", "*.sgf"), ("所有文件", "*.*")],
             title="导入SGF棋谱"
@@ -371,7 +389,6 @@ class GoGameApp:
                 self.board = result['board']
                 self.game_mode = 'pvp'
                 self.ai = None
-                self.is_ai_thinking = False
                 
                 self.board_canvas.board = self.board
                 if self.board.move_history:
@@ -405,6 +422,8 @@ class GoGameApp:
             messagebox.showerror("错误", "保存到数据库失败")
 
     def load_from_database(self):
+        self._stop_ai_thread()
+        
         if self.db_manager is None:
             messagebox.showerror("错误", "数据库未连接")
             return
@@ -469,7 +488,6 @@ class GoGameApp:
                 self.board = game_data['board']
                 self.game_mode = 'pvp'
                 self.ai = None
-                self.is_ai_thinking = False
                 
                 self.board_canvas.board = self.board
                 if self.board.move_history:
