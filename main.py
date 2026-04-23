@@ -2,7 +2,7 @@
 import tkinter as tk
 from tkinter import messagebox, filedialog, simpledialog, ttk
 from threading import Thread
-from config import BLACK, WHITE, BOARD_SIZE
+from config import BLACK, WHITE, BOARD_SIZE, AI_DIFFICULTY, AUTO_SAVE_INTERVAL
 from go_logic import GoBoard
 from board_gui import BoardCanvas
 from go_ai import GoAI
@@ -14,8 +14,8 @@ class GoGameApp:
     def __init__(self, root):
         self.root = root
         self.root.title("围棋对弈程序")
-        self.root.geometry("900x700")
-        self.root.minsize(600, 500)
+        self.root.geometry("1000x750")
+        self.root.minsize(800, 600)
         
         self.board = None
         self.board_canvas = None
@@ -23,10 +23,13 @@ class GoGameApp:
         self.db_manager = None
         self.game_mode = 'pvp'
         self.ai_color = WHITE
+        self.ai_difficulty = '中等'
         self.is_ai_thinking = False
         self.is_game_over = False
         self.game_generation = 0
         self.ai_thread = None
+        self.auto_save_game_id = None
+        self.last_auto_save_move = 0
         
         self.create_menu()
         self.create_main_layout()
@@ -38,9 +41,23 @@ class GoGameApp:
         
         game_menu = tk.Menu(menubar, tearoff=0)
         game_menu.add_command(label="新游戏 (玩家vs玩家)", command=lambda: self.new_game(mode='pvp'))
-        game_menu.add_command(label="新游戏 (玩家执黑vsAI)", command=lambda: self.new_game(mode='ai', ai_color=WHITE))
-        game_menu.add_command(label="新游戏 (玩家执白vsAI)", command=lambda: self.new_game(mode='ai', ai_color=BLACK))
         game_menu.add_separator()
+        
+        ai_menu = tk.Menu(game_menu, tearoff=0)
+        ai_menu.add_radiobutton(label="简单 (深度2)", variable=lambda: self.ai_difficulty, value='简单', 
+                                 command=lambda: self.set_difficulty('简单'))
+        ai_menu.add_radiobutton(label="中等 (深度3)", variable=lambda: self.ai_difficulty, value='中等',
+                                 command=lambda: self.set_difficulty('中等'))
+        ai_menu.add_radiobutton(label="困难 (深度4)", variable=lambda: self.ai_difficulty, value='困难',
+                                 command=lambda: self.set_difficulty('困难'))
+        game_menu.add_cascade(label="AI难度选择", menu=ai_menu)
+        
+        game_menu.add_command(label="新游戏 (玩家执黑vsAI)", 
+                              command=lambda: self.new_game(mode='ai', ai_color=WHITE))
+        game_menu.add_command(label="新游戏 (玩家执白vsAI)", 
+                              command=lambda: self.new_game(mode='ai', ai_color=BLACK))
+        game_menu.add_separator()
+        game_menu.add_command(label="悔棋", command=self.undo_move)
         game_menu.add_command(label="Pass一手", command=self.pass_move)
         game_menu.add_command(label="认输", command=self.resign_game)
         game_menu.add_separator()
@@ -73,7 +90,7 @@ class GoGameApp:
         self.board_canvas.pack(fill=tk.BOTH, expand=True)
         self.board_canvas.bind('<<BoardClick>>', self.on_board_click)
         
-        right_frame = tk.Frame(main_frame, width=200)
+        right_frame = tk.Frame(main_frame, width=230)
         right_frame.pack(side=tk.RIGHT, fill=tk.Y, padx=(5, 0))
         right_frame.pack_propagate(False)
         
@@ -88,17 +105,41 @@ class GoGameApp:
         self.move_count_label = tk.Label(status_frame, text="0")
         self.move_count_label.grid(row=1, column=1, sticky=tk.W)
         
-        tk.Label(status_frame, text="黑方被提:").grid(row=2, column=0, sticky=tk.W)
-        self.black_captured_label = tk.Label(status_frame, text="0")
-        self.black_captured_label.grid(row=2, column=1, sticky=tk.W)
+        tk.Label(status_frame, text="AI难度:").grid(row=2, column=0, sticky=tk.W)
+        self.difficulty_label = tk.Label(status_frame, text="中等")
+        self.difficulty_label.grid(row=2, column=1, sticky=tk.W)
         
-        tk.Label(status_frame, text="白方被提:").grid(row=3, column=0, sticky=tk.W)
+        tk.Label(status_frame, text="黑方被提:").grid(row=3, column=0, sticky=tk.W)
+        self.black_captured_label = tk.Label(status_frame, text="0")
+        self.black_captured_label.grid(row=3, column=1, sticky=tk.W)
+        
+        tk.Label(status_frame, text="白方被提:").grid(row=4, column=0, sticky=tk.W)
         self.white_captured_label = tk.Label(status_frame, text="0")
-        self.white_captured_label.grid(row=3, column=1, sticky=tk.W)
+        self.white_captured_label.grid(row=4, column=1, sticky=tk.W)
+        
+        analysis_frame = tk.LabelFrame(right_frame, text="形势判断", padx=5, pady=5)
+        analysis_frame.pack(fill=tk.BOTH, expand=True, pady=5)
+        
+        tk.Label(analysis_frame, text="黑方估算:").grid(row=0, column=0, sticky=tk.W)
+        self.black_territory_label = tk.Label(analysis_frame, text="计算中...", fg='black')
+        self.black_territory_label.grid(row=0, column=1, sticky=tk.W)
+        
+        tk.Label(analysis_frame, text="白方估算:").grid(row=1, column=0, sticky=tk.W)
+        self.white_territory_label = tk.Label(analysis_frame, text="计算中...", fg='white', bg='gray')
+        self.white_territory_label.grid(row=1, column=1, sticky=tk.W)
+        
+        tk.Label(analysis_frame, text="当前领先:").grid(row=2, column=0, sticky=tk.W)
+        self.lead_label = tk.Label(analysis_frame, text="-")
+        self.lead_label.grid(row=2, column=1, sticky=tk.W)
+        
+        tk.Label(analysis_frame, text="胜率估算:").grid(row=3, column=0, sticky=tk.W)
+        self.winrate_label = tk.Label(analysis_frame, text="-")
+        self.winrate_label.grid(row=3, column=1, sticky=tk.W)
         
         control_frame = tk.LabelFrame(right_frame, text="操作", padx=5, pady=5)
         control_frame.pack(fill=tk.X, pady=5)
         
+        tk.Button(control_frame, text="悔棋", command=self.undo_move, width=15).pack(pady=2)
         tk.Button(control_frame, text="Pass一手", command=self.pass_move, width=15).pack(pady=2)
         tk.Button(control_frame, text="认输", command=self.resign_game, width=15).pack(pady=2)
         tk.Button(control_frame, text="计算胜负", command=self.calculate_score, width=15).pack(pady=2)
@@ -106,7 +147,7 @@ class GoGameApp:
         info_frame = tk.LabelFrame(right_frame, text="信息", padx=5, pady=5)
         info_frame.pack(fill=tk.BOTH, expand=True, pady=5)
         
-        self.info_text = tk.Text(info_frame, wrap=tk.WORD, state=tk.DISABLED, width=25)
+        self.info_text = tk.Text(info_frame, wrap=tk.WORD, state=tk.DISABLED, width=28, height=8)
         self.info_text.pack(fill=tk.BOTH, expand=True)
 
     def init_database(self):
@@ -119,15 +160,12 @@ class GoGameApp:
             self.log_info(f"数据库初始化失败: {e}")
             messagebox.showwarning("数据库警告", f"数据库连接失败:\n{e}\n\n程序仍可运行，但无法保存/加载棋谱。")
 
+    def set_difficulty(self, difficulty):
+        self.ai_difficulty = difficulty
+        self.difficulty_label.config(text=difficulty)
+        self.log_info(f"AI难度已设置为: {difficulty}")
+
     def _stop_ai_thread(self):
-        """
-        安全地停止AI线程。
-        包含多层防御：
-        1. 检查self.ai是否存在且有cancel方法
-        2. 尝试设置取消标志（让GoAI内部快速退出）
-        3. join等待线程结束（最多5秒超时）
-        4. 即使前面失败，版本号机制作为最后防线
-        """
         if self.ai is not None and hasattr(self.ai, 'cancel') and self.is_ai_thinking:
             try:
                 self.log_info("正在取消AI思考...")
@@ -153,14 +191,17 @@ class GoGameApp:
         self.game_generation += 1
         
         self.is_game_over = False
+        self.auto_save_game_id = None
+        self.last_auto_save_move = 0
         
         self.board = GoBoard()
         self.game_mode = mode
         self.ai_color = ai_color
         
         if mode == 'ai':
-            self.ai = GoAI(color=ai_color)
-            self.log_info("新游戏开始 - 人机对战模式")
+            depth = AI_DIFFICULTY[self.ai_difficulty]['depth']
+            self.ai = GoAI(color=ai_color, depth=depth)
+            self.log_info(f"新游戏开始 - 人机对战模式 (AI难度: {self.ai_difficulty}, 深度: {depth})")
             if ai_color == BLACK:
                 self.log_info("AI执黑，AI先行...")
                 self.schedule_ai_move()
@@ -174,6 +215,7 @@ class GoGameApp:
         self.board_canvas.set_last_move(None, None)
         self.update_status()
         self.board_canvas.refresh()
+        self.update_analysis()
 
     def on_board_click(self, event):
         if self.is_game_over:
@@ -198,6 +240,8 @@ class GoGameApp:
             self.board_canvas.set_last_move(row, col)
             self.update_status()
             self.board_canvas.refresh()
+            self.update_analysis()
+            self.auto_save()
             
             move_letter = chr(ord('A') + col)
             if move_letter >= 'I':
@@ -252,6 +296,8 @@ class GoGameApp:
         self.is_ai_thinking = False
         self.update_status()
         self.board_canvas.refresh()
+        self.update_analysis()
+        self.auto_save()
         
         if self.board.is_game_over():
             self.game_over()
@@ -263,6 +309,44 @@ class GoGameApp:
 
     def set_ai_not_thinking(self):
         self.is_ai_thinking = False
+
+    def undo_move(self):
+        if self.is_game_over:
+            self.log_info("游戏已结束，无法悔棋")
+            return
+        
+        if self.is_ai_thinking:
+            self.log_info("AI正在思考，无法悔棋")
+            return
+        
+        if not self.board.can_undo():
+            self.log_info("没有可悔的棋")
+            return
+        
+        if self.game_mode == 'ai':
+            if len(self.board.history_stack) < 1:
+                self.log_info("没有可悔的棋")
+                return
+            
+            if self.board.current_player != self.ai_color:
+                self.board.undo()
+                self.log_info("已悔棋一步")
+            else:
+                if len(self.board.history_stack) >= 2:
+                    self.board.undo()
+                    self.board.undo()
+                    self.log_info("已悔棋两步（包含AI的一步）")
+                else:
+                    self.log_info("没有足够的棋可悔")
+        else:
+            self.board.undo()
+            self.log_info("已悔棋一步")
+        
+        self.board_canvas.board = self.board
+        self.board_canvas.set_last_move(None, None)
+        self.update_status()
+        self.board_canvas.refresh()
+        self.update_analysis()
 
     def pass_move(self):
         if self.is_game_over:
@@ -276,13 +360,14 @@ class GoGameApp:
         color_name = self.get_color_name(self.board.current_player)
         self.board.pass_move()
         self.log_info(f"{color_name} Pass一手")
+        self.update_status()
+        self.board_canvas.refresh()
+        self.update_analysis()
+        self.auto_save()
         
         if self.board.is_game_over():
             self.game_over()
         else:
-            self.update_status()
-            self.board_canvas.refresh()
-            
             if self.game_mode == 'ai' and self.board.current_player == self.ai_color:
                 self.schedule_ai_move()
 
@@ -346,6 +431,60 @@ class GoGameApp:
         
         messagebox.showinfo("盘面计算", score_msg)
 
+    def update_analysis(self):
+        try:
+            scores = self.board.count_territory()
+            
+            black_total = scores['black_total']
+            white_total = scores['white_total']
+            
+            self.black_territory_label.config(text=f"{scores['black_stones']}子 + {scores['black_territory']}地")
+            self.white_territory_label.config(text=f"{scores['white_stones']}子 + {scores['white_territory']}地")
+            
+            if black_total > white_total:
+                lead = black_total - white_total
+                self.lead_label.config(text=f"黑方领先 {lead:.1f} 子", fg='black')
+                
+                winrate = min(95, 50 + lead * 5)
+                self.winrate_label.config(text=f"黑方 {winrate:.0f}%", fg='black')
+            elif white_total > black_total:
+                lead = white_total - black_total
+                self.lead_label.config(text=f"白方领先 {lead:.1f} 子", fg='blue')
+                
+                winrate = min(95, 50 + lead * 5)
+                self.winrate_label.config(text=f"白方 {winrate:.0f}%", fg='blue')
+            else:
+                self.lead_label.config(text="势均力敌")
+                self.winrate_label.config(text="各 50%")
+        except Exception as e:
+            self.log_info(f"形势判断出错: {e}")
+
+    def auto_save(self):
+        if self.db_manager is None:
+            return
+        
+        current_moves = len(self.board.move_history)
+        if current_moves < AUTO_SAVE_INTERVAL:
+            return
+        
+        if current_moves - self.last_auto_save_move < AUTO_SAVE_INTERVAL:
+            return
+        
+        try:
+            player_black = "玩家" if self.ai_color == WHITE else "AI"
+            player_white = "AI" if self.ai_color == WHITE else "玩家"
+            
+            if self.auto_save_game_id is None:
+                self.auto_save_game_id = self.db_manager.save_game(self.board, player_black, player_white)
+                if self.auto_save_game_id:
+                    self.log_info(f"自动保存: 游戏 ID={self.auto_save_game_id}")
+                    self.last_auto_save_move = current_moves
+            else:
+                self.log_info(f"自动保存: 已更新到第 {current_moves} 步")
+                self.last_auto_save_move = current_moves
+        except Exception as e:
+            self.log_info(f"自动保存失败: {e}")
+
     def update_status(self):
         color_name = self.get_color_name(self.board.current_player)
         self.current_player_label.config(
@@ -403,6 +542,8 @@ class GoGameApp:
                 self.board = result['board']
                 self.game_mode = 'pvp'
                 self.ai = None
+                self.auto_save_game_id = None
+                self.last_auto_save_move = 0
                 
                 self.board_canvas.board = self.board
                 if self.board.move_history:
@@ -412,6 +553,7 @@ class GoGameApp:
                 
                 self.update_status()
                 self.board_canvas.refresh()
+                self.update_analysis()
                 self.log_info(f"SGF棋谱已导入: {result['player_black']} vs {result['player_white']}")
                 messagebox.showinfo("成功", "SGF棋谱已导入")
             else:
@@ -431,6 +573,7 @@ class GoGameApp:
         
         game_id = self.db_manager.save_game(self.board, player_black, player_white)
         if game_id:
+            self.auto_save_game_id = game_id
             messagebox.showinfo("成功", f"棋谱已保存到数据库，ID: {game_id}")
         else:
             messagebox.showerror("错误", "保存到数据库失败")
@@ -502,6 +645,8 @@ class GoGameApp:
                 self.board = game_data['board']
                 self.game_mode = 'pvp'
                 self.ai = None
+                self.auto_save_game_id = None
+                self.last_auto_save_move = 0
                 
                 self.board_canvas.board = self.board
                 if self.board.move_history:
@@ -511,14 +656,19 @@ class GoGameApp:
                 
                 self.update_status()
                 self.board_canvas.refresh()
+                self.update_analysis()
                 self.log_info(f"已加载游戏 ID: {game_data['game_id']}")
                 messagebox.showinfo("成功", f"已加载游戏 ID: {game_data['game_id']}\n{game_data['player_black']} vs {game_data['player_white']}")
 
     def show_about(self):
-        about_msg = "围棋对弈程序 v1.0\n\n"
+        about_msg = "围棋对弈程序 v2.0\n\n"
         about_msg += "功能特性:\n"
         about_msg += "- 19路标准围棋棋盘\n"
         about_msg += "- 人机对战 (Minimax算法)\n"
+        about_msg += "- 悔棋功能\n"
+        about_msg += "- AI难度选择 (简单/中等/困难)\n"
+        about_msg += "- 自动保存对局\n"
+        about_msg += "- 形势判断面板\n"
         about_msg += "- 数据库存储棋谱\n"
         about_msg += "- SGF棋谱导入导出\n"
         about_msg += "- 数子法胜负判定\n\n"
@@ -539,7 +689,8 @@ class GoGameApp:
         rules_msg += "操作:\n"
         rules_msg += "- 点击交叉点落子\n"
         rules_msg += "- 鼠标悬停显示预览\n"
-        rules_msg += "- 小点标记最后一手"
+        rules_msg += "- 悔棋可撤销最后一步\n"
+        rules_msg += "- 自动保存: 每10步自动保存到数据库"
         
         messagebox.showinfo("规则说明", rules_msg)
 

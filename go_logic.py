@@ -7,10 +7,38 @@ class GoBoard:
         self.size = size
         self.board = [[EMPTY for _ in range(size)] for _ in range(size)]
         self.current_player = BLACK
-        self.move_history = []  # 记录每一步棋
+        self.move_history = []  # 记录每一步棋 (row, col, color)
         self.captured_stones = {BLACK: 0, WHITE: 0}  # 记录被提吃的棋子数
         self.previous_board = None  # 用于劫争检测
         self.two_passes = False  # 是否连续两个pass
+        self.history_stack = []  # 用于悔棋的状态栈
+
+    def _save_state(self):
+        state = {
+            'board': [row[:] for row in self.board],
+            'current_player': self.current_player,
+            'captured_stones': self.captured_stones.copy(),
+            'previous_board': [row[:] for row in self.previous_board] if self.previous_board else None,
+            'two_passes': self.two_passes,
+            'move_history': self.move_history.copy()
+        }
+        self.history_stack.append(state)
+
+    def can_undo(self):
+        return len(self.history_stack) > 0
+
+    def undo(self):
+        if not self.can_undo():
+            return False
+        
+        state = self.history_stack.pop()
+        self.board = state['board']
+        self.current_player = state['current_player']
+        self.captured_stones = state['captured_stones']
+        self.previous_board = state['previous_board']
+        self.two_passes = state['two_passes']
+        self.move_history = state['move_history']
+        return True
 
     def get(self, row, col):
         if 0 <= row < self.size and 0 <= col < self.size:
@@ -102,20 +130,19 @@ class GoBoard:
         if not self.is_valid_move(row, col, self.current_player):
             return False
         
+        self._save_state()
         self.previous_board = [row[:] for row in self.board]
         
         self.set(row, col, self.current_player)
         self.move_history.append((row, col, self.current_player))
         
         opponent = WHITE if self.current_player == BLACK else BLACK
-        captured = 0
         
         for neighbor in self.get_neighbors(row, col):
             n_color = self.get(*neighbor)
             if n_color == opponent:
                 group = self.get_group(*neighbor)
                 if self.get_liberties(group) == 0:
-                    captured += len(group)
                     self.remove_group(group)
         
         self.current_player = opponent
@@ -126,6 +153,9 @@ class GoBoard:
     def pass_move(self):
         if self.two_passes:
             return False
+        
+        self._save_state()
+        self.previous_board = [row[:] for row in self.board] if self.board else None
         
         self.move_history.append((-1, -1, self.current_player))
         self.current_player = WHITE if self.current_player == BLACK else BLACK
@@ -229,4 +259,5 @@ class GoBoard:
         if self.previous_board:
             new_board.previous_board = [row[:] for row in self.previous_board]
         new_board.two_passes = self.two_passes
+        new_board.history_stack = self.history_stack.copy()
         return new_board

@@ -1,12 +1,12 @@
 # 围棋AI模块 - Minimax算法
 import time
 import threading
-from config import BLACK, WHITE, EMPTY, BOARD_SIZE, AI_DEPTH
+from config import BLACK, WHITE, EMPTY, BOARD_SIZE
 from go_logic import GoBoard
 
 
 class GoAI:
-    def __init__(self, color=WHITE, depth=AI_DEPTH):
+    def __init__(self, color=WHITE, depth=3):
         self.color = color
         self.depth = depth
         self.opening_moves = [
