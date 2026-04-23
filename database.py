@@ -106,6 +106,45 @@ class DatabaseManager:
             print(f"保存游戏失败: {e}")
             return None
 
+    def update_game(self, game_id: int, board: GoBoard, player_black='玩家', player_white='AI'):
+        if not self.connection:
+            print("无法更新游戏：数据库未连接")
+            return False
+        
+        try:
+            cursor = self.connection.cursor()
+            
+            winner, margin = board.get_winner()
+            result = '黑胜' if winner == BLACK else '白胜'
+            result += f' {margin}子'
+            
+            cursor.execute('DELETE FROM Moves WHERE game_id = ?', (game_id,))
+            
+            cursor.execute('''
+                UPDATE Games 
+                SET game_date = ?, player_black = ?, player_white = ?, 
+                    result = ?, total_moves = ?
+                WHERE game_id = ?
+            ''', (datetime.now(), player_black, player_white, result, len(board.move_history), game_id))
+            
+            for move_num, move in enumerate(board.move_history, 1):
+                row, col, color = move
+                is_pass = (row == -1 and col == -1)
+                
+                cursor.execute('''
+                    INSERT INTO Moves (game_id, move_number, row, col, color, is_pass)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                ''', (game_id, move_num, row if not is_pass else None, col if not is_pass else None, color, is_pass))
+            
+            self.connection.commit()
+            cursor.close()
+            print(f"游戏已更新，ID: {game_id}, 手数: {len(board.move_history)}")
+            return True
+            
+        except pyodbc.Error as e:
+            print(f"更新游戏失败: {e}")
+            return False
+
     def load_game(self, game_id):
         if not self.connection:
             print("无法加载游戏：数据库未连接")

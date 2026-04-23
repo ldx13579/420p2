@@ -477,11 +477,14 @@ class GoGameApp:
             if self.auto_save_game_id is None:
                 self.auto_save_game_id = self.db_manager.save_game(self.board, player_black, player_white)
                 if self.auto_save_game_id:
-                    self.log_info(f"自动保存: 游戏 ID={self.auto_save_game_id}")
+                    self.log_info(f"自动保存: 已创建记录 ID={self.auto_save_game_id} (第{current_moves}步)")
                     self.last_auto_save_move = current_moves
             else:
-                self.log_info(f"自动保存: 已更新到第 {current_moves} 步")
-                self.last_auto_save_move = current_moves
+                if self.db_manager.update_game(self.auto_save_game_id, self.board, player_black, player_white):
+                    self.log_info(f"自动保存: 已更新记录 ID={self.auto_save_game_id} (第{current_moves}步)")
+                    self.last_auto_save_move = current_moves
+                else:
+                    self.log_info("自动保存: 更新失败")
         except Exception as e:
             self.log_info(f"自动保存失败: {e}")
 
